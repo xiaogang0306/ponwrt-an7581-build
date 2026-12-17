@@ -9,10 +9,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: ponwrt-an7581-${{ matrix.device }}
-  cancel-in-progress: true
-
 env:
   SOURCE_REPO: pbs05/ponwrt
   SOURCE_BRANCH: master
@@ -28,6 +24,9 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.device }}
+    concurrency:
+      group: ponwrt-an7581-${{ matrix.device }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
