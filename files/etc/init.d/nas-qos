@@ -1,0 +1,96 @@
+#!/bin/sh /etc/rc.common
+# NAS bulk-traffic deprioritizer: nft mark + tc HTB on WAN egress, optional IFB ingress.
+# UCI: /etc/config/nas-qos
+START=95
+STOP=10
+USE_PROCD=1
+
+NAS_MARK="0x20"
+
+_globals() {
+	config_get enabled global enabled 0
+	config_get wan_iface global wan_iface ""
+	config_get nas_ip global nas_ip ""
+	config_get nas_mac global nas_mac ""
+	config_get upload_kbps global upload_kbps 0
+	config_get download_kbps global download_kbps 0
+}
+
+_resolve_wan() {
+	[ -n "$wan_iface" ] && return 0
+	wan_iface="$(uci -q get network.wan.device)"
+	[ -z "$wan_iface" ] && wan_iface="$(uci -q get network.wan.ifname)"
+	[ -z "$wan_iface" ] && wan_iface="wan"
+}
+
+_cleanup() {
+	nft delete table inet nasqos 2>/dev/null
+	tc qdisc del dev "$wan_iface" root 2>/dev/null
+	tc qdisc del dev "$wan_iface" ingress 2>/dev/null
+	ip link set ifb0 down 2>/dev/null
+	ip link del ifb0 2>/dev/null
+}
+
+start_service() {
+	config_load nas-qos
+	_globals
+	[ "$enabled" = "1" ] || return 0
+	_resolve_wan
+	if [ ! -d "/sys/class/net/$wan_iface" ]; then
+		echo "nas-qos: WAN interface '$wan_iface' not found, skip"
+		return 1
+	fi
+	if [ -z "$nas_ip" ] && [ -z "$nas_mac" ]; then
+		echo "nas-qos: nas_ip/nas_mac both empty, skip"
+		return 1
+	fi
+
+	_cleanup
+
+	# 1) nft: mark forwarded NAS traffic
+	nft -f - <<EOF
+table inet nasqos {
+	chain mark {
+		type filter hook forward priority -150; policy accept;
+		${nas_ip:+ip saddr $nas_ip meta mark set $NAS_MARK}
+		${nas_mac:+ether saddr $nas_mac meta mark set $NAS_MARK}
+	}
+}
+EOF
+
+	# 2) HTB on WAN egress: 1:10 high-priority default, 1:20 NAS bulk
+	tc qdisc replace dev "$wan_iface" root handle 1: htb default 10
+	tc class add dev "$wan_iface" parent 1: classid 1:10 htb prio 10 rate 1000mbit ceil 1000mbit weight 10
+	if [ "$upload_kbps" -gt 0 ] 2>/dev/null; then
+		tc class add dev "$wan_iface" parent 1: classid 1:20 htb prio 20 rate "${upload_kbps}kbit" ceil "${upload_kbps}kbit" weight 1
+	else
+		tc class add dev "$wan_iface" parent 1: classid 1:20 htb prio 20 rate 1000mbit ceil 1000mbit weight 1
+	fi
+	tc filter add dev "$wan_iface" parent 1: protocol all prio 10 handle "$NAS_MARK" fw flowid 1:20
+	tc filter add dev "$wan_iface" parent 1: protocol all prio 20 flowid 1:10
+
+	# 3) optional IFB ingress shaping for NAS download
+	if [ "$download_kbps" -gt 0 ] 2>/dev/null; then
+		ip link add name ifb0 type ifb
+		ip link set ifb0 up
+		tc qdisc add dev "$wan_iface" ingress
+		tc filter add dev "$wan_iface" parent ffff: protocol all prio 10 u32 match u32 0 0 action mirred egress redirect dev ifb0
+		tc qdisc replace dev ifb0 root handle 2: htb default 10
+		tc class add dev ifb0 parent 2: classid 2:10 htb prio 10 rate 1000mbit ceil 1000mbit weight 10
+		tc class add dev ifb0 parent 2: classid 2:20 htb prio 20 rate "${download_kbps}kbit" ceil "${download_kbps}kbit" weight 1
+		tc filter add dev ifb0 parent 2: protocol all prio 10 handle "$NAS_MARK" fw flowid 2:20
+		tc filter add dev ifb0 parent 2: protocol all prio 20 flowid 2:10
+	fi
+}
+
+stop_service() {
+	config_load nas-qos
+	_globals
+	_resolve_wan
+	_cleanup
+}
+
+reload_service() {
+	stop_service
+	start_service
+}
