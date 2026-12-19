@@ -14,8 +14,21 @@
 - KSMBD / SMB：`kmod-fs-ksmbd`、`kmod-fs-netfs`、`kmod-fs-smbfs-common`、`ksmbd-server`、`ksmbd-hotplug`、`luci-app-ksmbd`。
 - 隧道与存储 kmod：GRE、IPIP、SIT、VXLAN、NTFS3、exFAT、FUSE、loop、USB UAS。
 - Wake-on-LAN：`luci-app-wol`、`etherwake`。
+- NAS bulk 流量降优先级（`nas-qos`）：nft 按 NAS IP/MAC 打 mark，tc HTB 在 WAN 出口分高优先级类与 NAS 类；可选 IFB 入向整形。默认 `enabled=0`，刷机后在 `/etc/config/nas-qos` 开启并限速。
 
 > Prism 是 ZWRT 源码内插件；AN7581 上游 feeds 是否提供该包需在首次 `feeds install` 后确认，因此草稿未先写入 AN7581 配置。
+
+## NAS QoS 使用要点
+
+- 服务文件：`files/etc/init.d/nas-qos`、`files/etc/config/nas-qos`，workflow 拷贝进源码树 `files/` 后随 rootfs 打包。
+- 依赖包：`kmod-sched-core`、`tc-full`、`kmod-ifb`。
+- 开启：`uci set nas-qos.global.enabled=1 && /etc/init.d/nas-qos restart`；`upload_kbps` / `download_kbps` 为 0 时只做优先级区分、不限速。
+- 注意：已被 flow offload 卸载的连接绕过 tc 队列；若 NAS 流仍走卸载，需要在防火墙规则里把该主机排除出 flowtable。
+
+## 编译编号与固件文件名
+
+- Release 标签：`ponwrt-an7581-YYYYMMDD-<源码短SHA>-r<Actions运行序号>-<机型>`；同日重复编译靠运行序号区分，不会重名覆盖。
+- Release 内固件文件统一加同一标签前缀：`<标签>-<原始固件文件名>`。
 
 ## 缓存
 
