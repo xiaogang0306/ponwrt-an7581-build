@@ -1,0 +1,15 @@
+# NAS bulk-traffic deprioritizer (nft mark + tc HTB, optional IFB ingress)
+# Service stays disabled until enabled below; tune rates after first boot.
+
+config global
+	# 1 = start at boot; 0 = disabled
+	option enabled '0'
+	# WAN interface; leave empty to auto-detect network.wan.device
+	option wan_iface ''
+	# NAS LAN address / MAC (match either; leave one empty to skip that match)
+	option nas_ip '192.168.1.3'
+	option nas_mac '00:F0:D2:D0:47:D4'
+	# NAS upload (seeding) cap on WAN egress, kbit/s; 0 = no cap, priority only
+	option upload_kbps '0'
+	# NAS download cap via IFB ingress, kbit/s; 0 = ingress shaping disabled
+	option download_kbps '0'
