@@ -96,7 +96,7 @@ jobs:
       - name: Copy bundled rootfs files into source tree
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
-          mkdir -p files/etc/init.d files/etc/config files/etc/rc.d
+          mkdir -p files/etc/init.d files/etc/config files/etc/rc.d files/etc/uci-defaults
           if [ -d ../files ]; then
             cp -r ../files/* files/
           fi
@@ -104,6 +104,15 @@ jobs:
             chmod 0755 files/etc/init.d/nas-qos
             ln -sfn /etc/init.d/nas-qos files/etc/rc.d/S95nas-qos
           fi
+          if [ -f files/etc/uci-defaults/99-luci-uhttpd-ucode ]; then
+            chmod 0755 files/etc/uci-defaults/99-luci-uhttpd-ucode
+          fi
+
+      - name: Apply uhttpd LuCI static cache patch
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          mkdir -p package/network/services/uhttpd/patches
+          cp ../patches/uhttpd/*.patch package/network/services/uhttpd/patches/
 
       - name: Download and unpack Nikki Concord APK into rootfs
         working-directory: ${{ env.SOURCE_DIR }}
