@@ -56,8 +56,8 @@ jobs:
             asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk \
             gettext git g++-multilib gcc-multilib gperf help2man intltool libelf-dev \
-            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
-            libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libtool \
+            libncurses-dev libpython3-dev libreadline-dev libssl-dev \
             libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf python3 \
             python3-docutils python3-pip python3-ply python3-pyelftools qemu-utils \
             re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs unzip \
@@ -88,6 +88,12 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+      - name: Apply LuCI dispatcher ucode concurrency fix
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          patch -p1 --forward -N --batch -d feeds/luci \
+            < ../patches/luci/001-dispatcher-lazy-ubus-uci.patch
 
       - name: Copy device configuration
         working-directory: ${{ env.SOURCE_DIR }}
@@ -148,7 +154,7 @@ jobs:
 
           core="files/usr/libexec/nikkic/concord"
           if [ -f files/usr/libexec/nikkic/concord.gz ]; then
-              chmod 0644 files/usr/libexec/nikkic/concord.gz
+              chmod 0644 files/etc/nikkic/concord.gz
           else
               chmod 0755 "${core}"
           fi
