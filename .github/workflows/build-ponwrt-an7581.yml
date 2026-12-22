@@ -154,9 +154,12 @@ jobs:
 
           core="files/usr/libexec/nikkic/concord"
           if [ -f files/usr/libexec/nikkic/concord.gz ]; then
-              chmod 0644 files/etc/nikkic/concord.gz
-          else
+              chmod 0644 files/usr/libexec/nikkic/concord.gz
+          elif [ -f "${core}" ]; then
               chmod 0755 "${core}"
+          else
+              echo "missing Nikki Concord core binary" >&2
+              exit 1
           fi
 
           test -f files/etc/config/nikkic
