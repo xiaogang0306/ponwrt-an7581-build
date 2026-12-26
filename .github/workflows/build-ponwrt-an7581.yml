@@ -19,6 +19,8 @@ env:
   NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
   GEO_MMDB_URL: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
   ZWRT_LUMEN_COMMIT: 11bd6973a80f5fd4c858fbf298309536a6282f5b
+  QUARK_BACKEND_VERSION: 1.3.9-r4
+  QUARK_BACKEND_APK: quarkdrive-webdav-1.3.9-r4_openwrt-25.12.5_aarch64_cortex-a53.apk
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
   CCACHE_MAXSIZE: 4G
@@ -162,6 +164,22 @@ jobs:
 
           ls -l files/usr/bin/homebox files/usr/bin/vhusbd files/etc/init.d/homebox files/etc/rc.d/
 
+      - name: Stage QuarkDrive WebDAV backend binary from prebuilt APK
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          QUARK_BACKEND_APK: ${{ env.QUARK_BACKEND_APK }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl files/usr/bin /tmp/apktool /tmp/quark-root
+          curl -fsSL -o /tmp/apktool/apk-tools-static.apk https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/apk-tools-static-3.0.15-r0.apk
+          tar -xzf /tmp/apktool/apk-tools-static.apk -C /tmp/apktool sbin/apk.static
+          chmod +x /tmp/apktool/sbin/apk.static
+          wget -q -O "dl/quarkdrive-webdav.apk" "https://github.com/altman08/luci-app-quarkdrive-webdav/releases/download/v0.2/${QUARK_BACKEND_APK}"
+          /tmp/apktool/sbin/apk.static --allow-untrusted extract --destination /tmp/quark-root dl/quarkdrive-webdav.apk >/dev/null
+          install -m 0755 /tmp/quark-root/usr/bin/quarkdrive-webdav files/usr/bin/quarkdrive-webdav
+          echo '960f5743d09c1d93e2f7f876a740c2f29a564d3b506ded54de7f74ec90f974cf  files/usr/bin/quarkdrive-webdav' | sha256sum -c -
+          ls -l files/usr/bin/quarkdrive-webdav
+
       - name: Apply uhttpd LuCI static cache patch
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
@@ -246,7 +264,7 @@ jobs:
             luci-app-pon luci-i18n-pon-zh-cn airoha-pon-debug airoha-ponctl airoha-pond \
             luci-app-lumen \
             luci-app-virtualhere luci-i18n-virtualhere-zh-cn \
-            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn quarkdrive-webdav; do
+            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn; do
             if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "ERROR: required package missing after defconfig: ${p}"
               missing=1
@@ -287,7 +305,7 @@ jobs:
             luci-app-pon luci-i18n-pon-zh-cn airoha-pon-debug \
             luci-app-lumen \
             luci-app-virtualhere luci-i18n-virtualhere-zh-cn \
-            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn quarkdrive-webdav; do
+            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn; do
             if ! grep -q "^${p} " "${manifest}"; then
               echo "ERROR: package missing from manifest: ${p}"
               exit 1
@@ -299,6 +317,7 @@ jobs:
           fi
           test -x files/usr/bin/homebox
           test -x files/usr/bin/vhusbd
+          test -x files/usr/bin/quarkdrive-webdav
           test -x files/etc/init.d/homebox
           echo "==== Manifest component check OK ===="
 
@@ -332,6 +351,6 @@ jobs:
             - Source: `${SOURCE_REPO}@${SOURCE_BRANCH}` (`${{ steps.source.outputs.sha }}`)
             - Device: `${{ matrix.device }}`
             - Config: `configs/${{ matrix.device }}.config`
-            - LuCI/uhttpd frontend + zh-cn, PON (`luci-app-pon`/`airoha-pon-debug`), Lumen, homebox 1.0.1, VirtualHere 4.8.9, QuarkDrive WebDAV (panel + Rust backend)
+            - LuCI/uhttpd frontend + zh-cn, PON (`luci-app-pon`/`airoha-pon-debug`), Lumen, homebox 1.0.1, VirtualHere 4.8.9, QuarkDrive WebDAV panel + backend 1.3.9-r4
             - AdGuardHome / FlowProxy removed
           files: release/*
