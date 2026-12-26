@@ -18,6 +18,7 @@ env:
   NIKKIC_VERSION: 0.1.0-r52
   NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
   GEO_MMDB_URL: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
+  ZWRT_LUMEN_COMMIT: 11bd6973a80f5fd4c858fbf298309536a6282f5b
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
   CCACHE_MAXSIZE: 4G
@@ -78,7 +79,7 @@ jobs:
           path: |
             ${{ env.SOURCE_DIR }}/.ccache
             ${{ env.SOURCE_DIR }}/dl
-          key: ponwrt-an7581-${{ matrix.device }}-${{ hashFiles('configs/**') }}
+          key: ponwrt-an7581-${{ matrix.device }}-${{ hashFiles('configs/**', '.github/workflows/build-ponwrt-an7581.yml') }}
           restore-keys: |
             ponwrt-an7581-${{ matrix.device }}-
             ponwrt-an7581-
@@ -86,6 +87,8 @@ jobs:
       - name: Update and install feeds
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
+          grep -q '^src-git virtualhere ' feeds.conf.default || echo 'src-git virtualhere https://github.com/altman08/luci-app-virtualhere.git' >> feeds.conf.default
+          grep -q '^src-git quarkdrive ' feeds.conf.default || echo 'src-git quarkdrive https://github.com/altman08/luci-app-quarkdrive-webdav.git' >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
@@ -99,10 +102,27 @@ jobs:
         working-directory: ${{ env.SOURCE_DIR }}
         run: cp "../configs/${{ matrix.device }}.config" .config
 
+      - name: Stage Lumen package from ZWRT
+        working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          ZWRT_LUMEN_COMMIT: ${{ env.ZWRT_LUMEN_COMMIT }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/zwrt-lumen
+          git init -q /tmp/zwrt-lumen
+          git -C /tmp/zwrt-lumen remote add origin https://github.com/fxfall/ZWRT.git
+          git -C /tmp/zwrt-lumen fetch -q --depth=1 --filter=blob:none origin "${ZWRT_LUMEN_COMMIT}"
+          git -C /tmp/zwrt-lumen sparse-checkout init --cone
+          git -C /tmp/zwrt-lumen sparse-checkout set package/fxfall/luci-app-lumen
+          git -C /tmp/zwrt-lumen checkout -q FETCH_HEAD
+          rm -rf package/luci-app-lumen
+          cp -r /tmp/zwrt-lumen/package/fxfall/luci-app-lumen package/luci-app-lumen
+          test -f package/luci-app-lumen/Makefile
+
       - name: Copy bundled rootfs files into source tree
         working-directory: ${{ env.SOURCE_DIR }}
         run: |
-          mkdir -p files/etc/init.d files/etc/config files/etc/rc.d files/etc/uci-defaults
+          mkdir -p files/etc/init.d files/etc/config files/etc/rc.d files/etc/uci-defaults files/lib/upgrade/keep.d
           if [ -d ../files ]; then
             cp -r ../files/* files/
           fi
@@ -110,9 +130,37 @@ jobs:
             chmod 0755 files/etc/init.d/nas-qos
             ln -sfn /etc/init.d/nas-qos files/etc/rc.d/S95nas-qos
           fi
+          if [ -f files/etc/init.d/homebox ]; then
+            chmod 0755 files/etc/init.d/homebox
+          fi
           if [ -f files/etc/uci-defaults/99-luci-uhttpd-ucode ]; then
             chmod 0755 files/etc/uci-defaults/99-luci-uhttpd-ucode
           fi
+
+      - name: Stage homebox and VirtualHere binaries
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p files/usr/bin files/etc/init.d files/etc/rc.d files/lib/upgrade/keep.d
+
+          # ---- homebox 1.0.1 (arm64-musl, same as ZX279133 build) ----
+          wget -q -O /tmp/homebox.tar.gz https://github.com/sirpdboy/homebox/releases/download/v1.0.1/homebox-linux-arm64-musl-v1.0.1.tar.gz
+          echo 'e645229b4cffef9ab1d4b3989f1b9523f487bf3f570c4391c4b62522de3e6b7f  /tmp/homebox.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/homebox.tar.gz -C /tmp homebox
+          install -m 0755 /tmp/homebox files/usr/bin/homebox
+          chmod 0755 files/etc/init.d/homebox
+          ln -sfn /etc/init.d/homebox files/etc/rc.d/S95homebox
+
+          # ---- VirtualHere Server 4.8.9 (official arm64 a53 binary) ----
+          wget -q -O files/usr/bin/vhusbd https://www.virtualhere.com/sites/default/files/usbserver/vhusbdarm64a53
+          echo 'e25281275f9cd66977ef8991d0345949885cdd817abba41847a0f3a5757040a1  files/usr/bin/vhusbd' | sha256sum -c -
+          chmod 0755 files/usr/bin/vhusbd
+
+          # ---- Init script symlinks (packages default to enabled=0 in UCI) ----
+          ln -sfn /etc/init.d/vhusbd files/etc/rc.d/S95vhusbd
+          ln -sfn /etc/init.d/quarkdrive-webdav files/etc/rc.d/S95quarkdrive-webdav
+
+          ls -l files/usr/bin/homebox files/usr/bin/vhusbd files/etc/init.d/homebox files/etc/rc.d/
 
       - name: Apply uhttpd LuCI static cache patch
         working-directory: ${{ env.SOURCE_DIR }}
@@ -189,6 +237,26 @@ jobs:
           grep -E "CONFIG_TARGET_(BOARD|SUBTARGET)|_DEVICE_${{ matrix.device }}=y" .config || true
           echo "==== Selected package config ===="
           grep '^CONFIG_PACKAGE_' .config | sort
+          missing=0
+          for p in \
+            uhttpd uhttpd-mod-ubus uhttpd-mod-ucode \
+            luci luci-mod-admin-full luci-mod-network luci-mod-status luci-mod-system \
+            luci-app-firewall luci-app-package-manager luci-theme-bootstrap \
+            luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn \
+            luci-app-pon luci-i18n-pon-zh-cn airoha-pon-debug airoha-ponctl airoha-pond \
+            luci-app-lumen \
+            luci-app-virtualhere luci-i18n-virtualhere-zh-cn \
+            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn quarkdrive-webdav; do
+            if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
+              echo "ERROR: required package missing after defconfig: ${p}"
+              missing=1
+            fi
+          done
+          if grep -qE '^CONFIG_PACKAGE_(adguardhome|luci-app-adguardhome)=y' .config; then
+            echo "ERROR: AdGuardHome still enabled after defconfig"
+            missing=1
+          fi
+          test "${missing}" -eq 0
 
       - name: Download sources
         working-directory: ${{ env.SOURCE_DIR }}
@@ -203,6 +271,36 @@ jobs:
           set -o pipefail
           make -j"$(nproc)" 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee -a build.log
           ccache -s || true
+
+      - name: Verify built manifest and staged rootfs
+        working-directory: ${{ env.SOURCE_DIR }}
+        run: |
+          set -euo pipefail
+          manifest="$(find "${TARGET_PATH}" -maxdepth 1 -name '*.manifest' | head -n1)"
+          test -n "${manifest}"
+          echo "Manifest: ${manifest}"
+          for p in \
+            uhttpd uhttpd-mod-ubus uhttpd-mod-ucode \
+            luci luci-mod-admin-full luci-mod-network luci-mod-status luci-mod-system \
+            luci-app-firewall luci-app-package-manager luci-theme-bootstrap \
+            luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn \
+            luci-app-pon luci-i18n-pon-zh-cn airoha-pon-debug \
+            luci-app-lumen \
+            luci-app-virtualhere luci-i18n-virtualhere-zh-cn \
+            luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn quarkdrive-webdav; do
+            if ! grep -q "^${p} " "${manifest}"; then
+              echo "ERROR: package missing from manifest: ${p}"
+              exit 1
+            fi
+          done
+          if grep -qE '^(adguardhome|luci-app-adguardhome) ' "${manifest}"; then
+            echo "ERROR: AdGuardHome present in manifest"
+            exit 1
+          fi
+          test -x files/usr/bin/homebox
+          test -x files/usr/bin/vhusbd
+          test -x files/etc/init.d/homebox
+          echo "==== Manifest component check OK ===="
 
       - name: Upload build log
         if: always()
@@ -234,4 +332,6 @@ jobs:
             - Source: `${SOURCE_REPO}@${SOURCE_BRANCH}` (`${{ steps.source.outputs.sha }}`)
             - Device: `${{ matrix.device }}`
             - Config: `configs/${{ matrix.device }}.config`
+            - LuCI/uhttpd frontend + zh-cn, PON (`luci-app-pon`/`airoha-pon-debug`), Lumen, homebox 1.0.1, VirtualHere 4.8.9, QuarkDrive WebDAV (panel + Rust backend)
+            - AdGuardHome / FlowProxy removed
           files: release/*
