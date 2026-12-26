@@ -92,21 +92,24 @@ jobs:
         env:
           RUST_FEED_COMMIT: ${{ env.RUST_FEED_COMMIT }}
         run: |
+          set -euo pipefail
           grep -q '^src-git virtualhere ' feeds.conf.default || echo 'src-git virtualhere https://github.com/altman08/luci-app-virtualhere.git' >> feeds.conf.default
           grep -q '^src-git quarkdrive ' feeds.conf.default || echo 'src-git quarkdrive https://github.com/altman08/luci-app-quarkdrive-webdav.git' >> feeds.conf.default
           ./scripts/feeds update -a
 
           # PON userspace (airoha-ponctl/airoha-pond) requires lang/rust/rust-package.mk,
           # which immortalwrt/packages master no longer carries. Restore the pinned
-          # Rust package from the OpenWrt 25.12 feed branch and rebuild the index.
-          rm -rf feeds/packages/lang/rust
-          mkdir -p feeds/packages/lang/rust/patches
-          rust_base="https://raw.githubusercontent.com/immortalwrt/packages/${RUST_FEED_COMMIT}/lang/rust"
-          for f in Config.in Makefile rust-host-build.mk rust-package.mk rust-values.mk \
-                   patches/0001-Update-xz2-and-use-it-static.patch \
-                   patches/0002-AtomicExpand-keep-the-release-fence-out-of-the-reserv.patch; do
-            curl -fsSL -o "feeds/packages/lang/rust/${f}" "${rust_base}/${f}"
-          done
+          # Rust package from OpenWrt 25.12 feed branch and rebuild the packages index.
+          rm -rf /tmp/imm-rust feeds/packages/lang/rust
+          git init -q /tmp/imm-rust
+          git -C /tmp/imm-rust remote add origin https://github.com/immortalwrt/packages.git
+          git -C /tmp/imm-rust fetch -q --depth=1 --filter=blob:none origin "${RUST_FEED_COMMIT}"
+          git -C /tmp/imm-rust sparse-checkout init --cone
+          git -C /tmp/imm-rust sparse-checkout set lang/rust
+          git -C /tmp/imm-rust checkout -q FETCH_HEAD
+          mkdir -p feeds/packages/lang
+          cp -r /tmp/imm-rust/lang/rust feeds/packages/lang/rust
+          test -f feeds/packages/lang/rust/rust-package.mk
           ./scripts/feeds update -i packages
           ./scripts/feeds install -a
 
