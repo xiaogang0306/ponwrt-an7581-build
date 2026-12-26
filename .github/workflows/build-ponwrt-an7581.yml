@@ -19,6 +19,7 @@ env:
   NIKKIC_APK_NAME: luci-app-nikki-concord-0.1.0-r52.apk
   GEO_MMDB_URL: https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
   ZWRT_LUMEN_COMMIT: 11bd6973a80f5fd4c858fbf298309536a6282f5b
+  RUST_FEED_COMMIT: d9d90fbce5d96da98e82d631cdc9601fca70882b
   QUARK_BACKEND_VERSION: 1.3.9-r4
   QUARK_BACKEND_APK: quarkdrive-webdav-1.3.9-r4_openwrt-25.12.5_aarch64_cortex-a53.apk
   CCACHE_COMPILERCHECK: content
@@ -88,10 +89,25 @@ jobs:
 
       - name: Update and install feeds
         working-directory: ${{ env.SOURCE_DIR }}
+        env:
+          RUST_FEED_COMMIT: ${{ env.RUST_FEED_COMMIT }}
         run: |
           grep -q '^src-git virtualhere ' feeds.conf.default || echo 'src-git virtualhere https://github.com/altman08/luci-app-virtualhere.git' >> feeds.conf.default
           grep -q '^src-git quarkdrive ' feeds.conf.default || echo 'src-git quarkdrive https://github.com/altman08/luci-app-quarkdrive-webdav.git' >> feeds.conf.default
           ./scripts/feeds update -a
+
+          # PON userspace (airoha-ponctl/airoha-pond) requires lang/rust/rust-package.mk,
+          # which immortalwrt/packages master no longer carries. Restore the pinned
+          # Rust package from the OpenWrt 25.12 feed branch and rebuild the index.
+          rm -rf feeds/packages/lang/rust
+          mkdir -p feeds/packages/lang/rust/patches
+          rust_base="https://raw.githubusercontent.com/immortalwrt/packages/${RUST_FEED_COMMIT}/lang/rust"
+          for f in Config.in Makefile rust-host-build.mk rust-package.mk rust-values.mk \
+                   patches/0001-Update-xz2-and-use-it-static.patch \
+                   patches/0002-AtomicExpand-keep-the-release-fence-out-of-the-reserv.patch; do
+            curl -fsSL -o "feeds/packages/lang/rust/${f}" "${rust_base}/${f}"
+          done
+          ./scripts/feeds update -i packages
           ./scripts/feeds install -a
 
       - name: Apply LuCI dispatcher ucode concurrency fix
@@ -256,6 +272,7 @@ jobs:
           echo "==== Selected package config ===="
           grep '^CONFIG_PACKAGE_' .config | sort
           missing=0
+          missing_pkgs=""
           for p in \
             uhttpd uhttpd-mod-ubus uhttpd-mod-ucode \
             luci luci-mod-admin-full luci-mod-network luci-mod-status luci-mod-system \
@@ -267,11 +284,16 @@ jobs:
             luci-app-quarkdrive-webdav luci-i18n-quarkdrive-webdav-zh-cn; do
             if ! grep -q "^CONFIG_PACKAGE_${p}=y" .config; then
               echo "ERROR: required package missing after defconfig: ${p}"
+              missing_pkgs="${missing_pkgs} ${p}"
               missing=1
             fi
           done
+          if [ -n "${missing_pkgs}" ]; then
+            echo "::error title=Missing packages after defconfig::${missing_pkgs# }"
+          fi
           if grep -qE '^CONFIG_PACKAGE_(adguardhome|luci-app-adguardhome)=y' .config; then
             echo "ERROR: AdGuardHome still enabled after defconfig"
+            echo "::error title=AdGuardHome still enabled::Remove adguardhome from config"
             missing=1
           fi
           test "${missing}" -eq 0
