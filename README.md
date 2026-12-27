@@ -10,13 +10,14 @@
 ## 内置插件方向
 
 - Nikki Concord `0.1.0-r52`：APK 在 CI 中解包进 rootfs。
-- AdGuardHome、Tailscale 及其 LuCI 界面。
+- Prism-RS（pig `2.0.0-r115`）：CI 校验 SHA256 后把 rootfs 包解包进 `files/`，并带 sysupgrade 保留规则。
+- Tailscale 及其 LuCI 界面（AdGuardHome / FlowProxy 已移除）。
+- TR-069：`easycwmp`、`libmicroxml`、`luci-app-easycwmp`（源码在 `packages/`，CI 拷入 `package/easycwmp-local/` 后编译）。
+- HomeBox 面板：`luci-app-homebox`（源码在 `packages/`），管理 CI 拉取的 homebox 1.0.1 二进制。
 - KSMBD / SMB：`kmod-fs-ksmbd`、`kmod-fs-netfs`、`kmod-fs-smbfs-common`、`ksmbd-server`、`ksmbd-hotplug`、`luci-app-ksmbd`。
 - 隧道与存储 kmod：GRE、IPIP、SIT、VXLAN、NTFS3、exFAT、FUSE、loop、USB UAS。
 - Wake-on-LAN：`luci-app-wol`、`etherwake`。
 - NAS bulk 流量降优先级（`nas-qos`）：nft 按 NAS IP/MAC 打 mark，tc HTB 在 WAN 出口分高优先级类与 NAS 类；可选 IFB 入向整形。默认 `enabled=0`，刷机后在 `/etc/config/nas-qos` 开启并限速。
-
-> Prism 是 ZWRT 源码内插件；AN7581 上游 feeds 是否提供该包需在首次 `feeds install` 后确认，因此草稿未先写入 AN7581 配置。
 
 ## NAS QoS 使用要点
 
